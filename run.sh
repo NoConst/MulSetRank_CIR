@@ -52,12 +52,12 @@ nohup deepspeed --include localhost:0,1 --master_port 29641 src/deepspeed_clip_a
     --save-training \
     --save-best \
     --single-intent-queries-path outputs/fiq_single_intent_queries/single_intent_queries.json \
-    --intent-consistency-weight 0.3 \
+    --intent-consistency-weight 0.01 \
     --intent-orthogonality-weight 0.1 \
     --intent-global-consistency-weight 0.3 \
     --intent-global-consistency-temperature 0.2 \
     --intent-consistency-epsilon 0.1 \
-    --experiment-name contrastive_listwise_crossattn_ic_orth_fiq_0.1 \
+    --experiment-name contrastive_listwise_crossattn_ic_counterfactual_orth_fiq \
     --deepspeed-config ds_config_zero2.json \
     > logs/contrastive_listwise_crossattn_ic_orth_fiq_gpu01.log 2>&1 &
 
@@ -84,12 +84,12 @@ nohup deepspeed --include localhost:0,1 --master_port 29642 src/deepspeed_clip_a
     --save-training \
     --save-best \
     --single-intent-queries-path outputs/cirr_single_intent_queries/single_intent_queries.json \
-    --intent-consistency-weight 0.3 \
+    --intent-consistency-weight 0.01 \
     --intent-orthogonality-weight 0.1 \
     --intent-global-consistency-weight 0.3 \
     --intent-global-consistency-temperature 0.2 \
     --intent-consistency-epsilon 0.1 \
-    --experiment-name contrastive_listwise_crossattn_ic_orth_cirr_0.1 \
+    --experiment-name contrastive_listwise_crossattn_ic_counterfactual_orth_cirr \
     --deepspeed-config ds_config_zero2.json \
     > logs/contrastive_listwise_crossattn_ic_orth_cirr_gpu01.log 2>&1 &
 
