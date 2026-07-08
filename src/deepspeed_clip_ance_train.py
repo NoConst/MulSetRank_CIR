@@ -248,6 +248,7 @@ def make_model_tensors_contiguous(model) -> None:
             f"parameters={fixed_parameters}, buffers={fixed_buffers}"
         )
 
+
 def prepare_hf_model_cache_for_distributed(hf_model_name: str) -> bool:
     """Download HF model files on rank0, then force all ranks to load from local cache."""
     if Path(hf_model_name).exists() or "RANK" not in os.environ:
@@ -432,6 +433,53 @@ def encode_text_hf(clip_model, tokenizer, texts, device):
     with torch.cuda.amp.autocast():
         text_features = extract_clip_text_features(clip_model, **inputs)
     return text_features
+
+
+def encode_named_image_feature_groups(
+    clip_model,
+    dataset,
+    grouped_names_by_key: dict,
+    images_in_batch: int,
+    device: torch.device,
+    num_workers: int,
+    chunk_size: Optional[int] = None,
+) -> dict:
+    features_by_key = {key: None for key in grouped_names_by_key}
+    flat_names = []
+    group_slices = []
+
+    for key, grouped_names in grouped_names_by_key.items():
+        if grouped_names is None:
+            continue
+        num_images_per_sample = len(grouped_names[0]) if grouped_names else 0
+        if num_images_per_sample == 0:
+            continue
+        start = len(flat_names)
+        flat_names.extend(name for names in grouped_names for name in names)
+        group_slices.append((key, start, len(flat_names), num_images_per_sample))
+
+    if not flat_names:
+        return features_by_key
+
+    chunk_size = int(chunk_size or len(flat_names))
+    chunk_size = max(1, chunk_size)
+    encoded_chunks = []
+    for start in range(0, len(flat_names), chunk_size):
+        chunk_names = flat_names[start:start + chunk_size]
+        images = dataset.get_images_batch(chunk_names, num_workers=num_workers).to(device, non_blocking=True)
+        image_features = extract_clip_image_features(clip_model, pixel_values=images)
+        image_features = F.normalize(image_features, dim=-1)
+        image_features = compose_image_features(clip_model, image_features)
+        encoded_chunks.append(image_features)
+        del images
+    image_features = torch.cat(encoded_chunks, dim=0)
+
+    for key, start, end, num_images_per_sample in group_slices:
+        features_by_key[key] = image_features[start:end].reshape(images_in_batch, num_images_per_sample, -1)
+
+    del encoded_chunks, image_features
+    return features_by_key
+
 
 def extract_clip_index_features(
     dataset,
@@ -844,6 +892,9 @@ def clip_finetune_fiq_ance(
     fusion_learning_rate = kwargs.get("fusion_learning_rate", 1e-4)
     gradient_checkpointing = kwargs.get("gradient_checkpointing", True)
     ance_index_device = kwargs.get("ance_index_device", "cpu")
+    hard_negative_num_workers = int(kwargs.get("hard_negative_num_workers", kwargs.get("num_workers", 4)))
+    negative_encode_chunk_size = kwargs.get("negative_encode_chunk_size", None)
+    negative_encode_chunk_size = int(negative_encode_chunk_size) if negative_encode_chunk_size else None
     listwise_weight = float(kwargs.get("listwise_weight", 0.2))
     ref_ance_weight = float(kwargs.get("ref_ance_weight", 1.0))
     partial_intent_weight = float(kwargs.get("partial_intent_weight", 0.75))
@@ -923,6 +974,9 @@ def clip_finetune_fiq_ance(
             "init_temperature": init_temperature,
             "gradient_checkpointing": gradient_checkpointing,
             "ance_index_device": ance_index_device,
+            "num_workers": kwargs.get("num_workers", 4),
+            "hard_negative_num_workers": hard_negative_num_workers,
+            "negative_encode_chunk_size": negative_encode_chunk_size,
             "fashioniq_val_split_mode": fashioniq_val_split_mode,
             "deepspeed_zero_stage": 2,
             "grad_accum_steps": grad_accum_steps,
@@ -1078,7 +1132,7 @@ def clip_finetune_fiq_ance(
             train_sampler.set_epoch(epoch)
 
         # Refresh ANCE index periodically
-        if use_ranked_training and epoch > 0:
+        if use_ranked_training and epoch > 0 and epoch % max(int(ance_refresh_interval), 1) == 0:
             # For validation/index building, we need the model in eval mode
             model_engine.eval()
             hard_negative_miner.refresh_index(
@@ -1146,35 +1200,8 @@ def clip_finetune_fiq_ance(
                         )
                 model_engine.train()
 
-                num_negatives = len(hard_negative_names[0])
-                all_neg_names = [n for batch_names in hard_negative_names for n in batch_names]
-                all_neg_images = classic_train_dataset.get_images_batch(
-                    all_neg_names,
-                    num_workers=kwargs.get("num_workers", 4),
-                ).to(device, non_blocking=True)
-                all_neg_features = extract_clip_image_features(model_engine.module, pixel_values=all_neg_images)
-                all_neg_features = F.normalize(all_neg_features, dim=-1)
-                all_neg_features = compose_image_features(model_engine.module, all_neg_features)
-                hard_negative_features = all_neg_features.view(images_in_batch, num_negatives, -1)
-                del all_neg_images, all_neg_features
-
-                ref_hard_negative_features = None
-                if ref_hard_negative_names is not None:
-                    num_ref_negatives = len(ref_hard_negative_names[0])
-                    all_ref_names = [n for batch_names in ref_hard_negative_names for n in batch_names]
-                    all_ref_images = classic_train_dataset.get_images_batch(
-                        all_ref_names,
-                        num_workers=kwargs.get("num_workers", 4),
-                    )
-                    all_ref_images = all_ref_images.to(device, non_blocking=True)
-                    all_ref_features = extract_clip_image_features(model_engine.module, pixel_values=all_ref_images)
-                    all_ref_features = F.normalize(all_ref_features, dim=-1)
-                    all_ref_features = compose_image_features(model_engine.module, all_ref_features)
-                    ref_hard_negative_features = all_ref_features.view(images_in_batch, num_ref_negatives, -1)
-                    del all_ref_images, all_ref_features
-
                 # Mine partial intent negatives
-                partial_intent_negative_features = None
+                partial_intent_neg_names = None
                 if (
                     single_intent_map is not None
                     and partial_intent_weight > 0.0
@@ -1197,17 +1224,23 @@ def clip_finetune_fiq_ance(
                             clip_model=model_engine.module,
                             tokenizer=tokenizer
                         )
-                    num_pi_neg = len(partial_intent_neg_names[0])
-                    all_pi_names = [n for batch_names in partial_intent_neg_names for n in batch_names]
-                    all_pi_images = classic_train_dataset.get_images_batch(
-                        all_pi_names,
-                        num_workers=kwargs.get("num_workers", 4),
-                    ).to(device, non_blocking=True)
-                    all_pi_features = extract_clip_image_features(model_engine.module, pixel_values=all_pi_images)
-                    all_pi_features = F.normalize(all_pi_features, dim=-1)
-                    all_pi_features = compose_image_features(model_engine.module, all_pi_features)
-                    partial_intent_negative_features = all_pi_features.view(images_in_batch, num_pi_neg, -1)
-                    del all_pi_images, all_pi_features
+
+                negative_features = encode_named_image_feature_groups(
+                    clip_model=model_engine.module,
+                    dataset=classic_train_dataset,
+                    grouped_names_by_key={
+                        "hard": hard_negative_names,
+                        "ref": ref_hard_negative_names,
+                        "partial_intent": partial_intent_neg_names,
+                    },
+                    images_in_batch=images_in_batch,
+                    device=device,
+                    num_workers=hard_negative_num_workers,
+                    chunk_size=negative_encode_chunk_size,
+                )
+                hard_negative_features = negative_features["hard"]
+                ref_hard_negative_features = negative_features["ref"]
+                partial_intent_negative_features = negative_features["partial_intent"]
 
                 loss = compute_clip_ance_loss(
                     query_features=query_features,
@@ -1405,6 +1438,9 @@ def clip_finetune_single_text_ance(
     fusion_learning_rate = kwargs.get("fusion_learning_rate", 1e-4)
     gradient_checkpointing = kwargs.get("gradient_checkpointing", True)
     ance_index_device = kwargs.get("ance_index_device", "cpu")
+    hard_negative_num_workers = int(kwargs.get("hard_negative_num_workers", kwargs.get("num_workers", 4)))
+    negative_encode_chunk_size = kwargs.get("negative_encode_chunk_size", None)
+    negative_encode_chunk_size = int(negative_encode_chunk_size) if negative_encode_chunk_size else None
     listwise_weight = float(kwargs.get("listwise_weight", 0.2))
     ref_ance_weight = float(kwargs.get("ref_ance_weight", 1.0))
     partial_intent_weight = float(kwargs.get("partial_intent_weight", 0.75))
@@ -1483,6 +1519,9 @@ def clip_finetune_single_text_ance(
             "init_temperature": init_temperature,
             "gradient_checkpointing": gradient_checkpointing,
             "ance_index_device": ance_index_device,
+            "num_workers": kwargs.get("num_workers", 4),
+            "hard_negative_num_workers": hard_negative_num_workers,
+            "negative_encode_chunk_size": negative_encode_chunk_size,
             "dataset_name": dataset_key,
             "deepspeed_zero_stage": 2,
             "grad_accum_steps": grad_accum_steps,
@@ -1609,7 +1648,7 @@ def clip_finetune_single_text_ance(
             train_sampler.set_epoch(epoch)
 
         # Refresh ANCE index periodically
-        if use_ranked_training and epoch > 0:
+        if use_ranked_training and epoch > 0 and epoch % max(int(ance_refresh_interval), 1) == 0:
             model_engine.eval()
             hard_negative_miner.refresh_index(
                 clip_model=model_engine.module,
@@ -1671,34 +1710,8 @@ def clip_finetune_single_text_ance(
                         )
                 model_engine.train()
 
-                num_negatives = len(hard_negative_names[0])
-                all_neg_names = [n for batch_names in hard_negative_names for n in batch_names]
-                all_neg_images = classic_train_dataset.get_images_batch(
-                    all_neg_names,
-                    num_workers=kwargs.get("num_workers", 4),
-                ).to(device, non_blocking=True)
-                all_neg_features = extract_clip_image_features(model_engine.module, pixel_values=all_neg_images)
-                all_neg_features = F.normalize(all_neg_features, dim=-1)
-                all_neg_features = compose_image_features(model_engine.module, all_neg_features)
-                hard_negative_features = all_neg_features.view(images_in_batch, num_negatives, -1)
-                del all_neg_images, all_neg_features
-
-                ref_hard_negative_features = None
-                if ref_hard_negative_names is not None:
-                    num_ref_negatives = len(ref_hard_negative_names[0])
-                    all_ref_names = [n for batch_names in ref_hard_negative_names for n in batch_names]
-                    all_ref_images = classic_train_dataset.get_images_batch(
-                        all_ref_names,
-                        num_workers=kwargs.get("num_workers", 4),
-                    ).to(device, non_blocking=True)
-                    all_ref_features = extract_clip_image_features(model_engine.module, pixel_values=all_ref_images)
-                    all_ref_features = F.normalize(all_ref_features, dim=-1)
-                    all_ref_features = compose_image_features(model_engine.module, all_ref_features)
-                    ref_hard_negative_features = all_ref_features.view(images_in_batch, num_ref_negatives, -1)
-                    del all_ref_images, all_ref_features
-
                 # Mine partial intent negatives
-                partial_intent_negative_features = None
+                partial_intent_neg_names = None
                 if (
                     single_intent_map is not None
                     and partial_intent_weight > 0.0
@@ -1721,17 +1734,23 @@ def clip_finetune_single_text_ance(
                             clip_model=model_engine.module,
                             tokenizer=tokenizer
                         )
-                    num_pi_neg = len(partial_intent_neg_names[0])
-                    all_pi_names = [n for batch_names in partial_intent_neg_names for n in batch_names]
-                    all_pi_images = classic_train_dataset.get_images_batch(
-                        all_pi_names,
-                        num_workers=kwargs.get("num_workers", 4),
-                    ).to(device, non_blocking=True)
-                    all_pi_features = extract_clip_image_features(model_engine.module, pixel_values=all_pi_images)
-                    all_pi_features = F.normalize(all_pi_features, dim=-1)
-                    all_pi_features = compose_image_features(model_engine.module, all_pi_features)
-                    partial_intent_negative_features = all_pi_features.view(images_in_batch, num_pi_neg, -1)
-                    del all_pi_images, all_pi_features
+
+                negative_features = encode_named_image_feature_groups(
+                    clip_model=model_engine.module,
+                    dataset=classic_train_dataset,
+                    grouped_names_by_key={
+                        "hard": hard_negative_names,
+                        "ref": ref_hard_negative_names,
+                        "partial_intent": partial_intent_neg_names,
+                    },
+                    images_in_batch=images_in_batch,
+                    device=device,
+                    num_workers=hard_negative_num_workers,
+                    chunk_size=negative_encode_chunk_size,
+                )
+                hard_negative_features = negative_features["hard"]
+                ref_hard_negative_features = negative_features["ref"]
+                partial_intent_negative_features = negative_features["partial_intent"]
 
                 loss = compute_clip_ance_loss(
                     query_features=query_features,
@@ -1916,6 +1935,18 @@ if __name__ == "__main__":
         help="should be one of 'CIRR', 'fashionIQ', 'fashion200k', or 'shoes'",
     )
     parser.add_argument("--num-workers", type=int, default=16)
+    parser.add_argument(
+        "--hard-negative-num-workers",
+        type=int,
+        default=None,
+        help="Thread workers for on-the-fly hard-negative image loading. Defaults to --num-workers.",
+    )
+    parser.add_argument(
+        "--negative-encode-chunk-size",
+        type=int,
+        default=None,
+        help="Maximum number of hard-negative images to encode in one forward pass.",
+    )
     parser.add_argument("--num-epochs", default=100, type=int)
     parser.add_argument("--clip-model-name", default="ViT-B/32", type=str)
     parser.add_argument("--learning-rate", default=5e-5, type=float)
@@ -2000,6 +2031,12 @@ if __name__ == "__main__":
     training_hyper_params = {
         "num_epochs": args.num_epochs,
         "num_workers": args.num_workers,
+        "hard_negative_num_workers": (
+            args.hard_negative_num_workers
+            if args.hard_negative_num_workers is not None
+            else args.num_workers
+        ),
+        "negative_encode_chunk_size": args.negative_encode_chunk_size,
         "clip_model_name": args.clip_model_name,
         "learning_rate": args.learning_rate,
         "batch_size": args.batch_size,
