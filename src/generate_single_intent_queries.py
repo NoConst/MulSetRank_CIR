@@ -2,11 +2,8 @@
 """
 Generate single-intent query variants for composed image retrieval text queries.
 
-For each composed query:
-  - If the query has multiple intents, split it into multiple single-intent
-    queries. Each split query must be a contiguous substring copied from the
-    original query.
-  - If the query has one intent, generate one weaker version of that intent.
+For each composed query, identify the smallest set of non-redundant semantic
+modification intents and produce one faithful text query for each intent.
 
 The script uses DeepSeek's OpenAI-compatible chat API. It writes a detailed
 JSONL progress file for resume, a main JSON mapping query text to a list of
@@ -22,7 +19,7 @@ Example:
 
     python src/generate_single_intent_queries.py \
         --dataset cirr \
-        --splits train \
+        --splits train val \
         --max-workers 8 \
         --output-dir outputs/cirr_single_intent_queries
 """
@@ -48,56 +45,176 @@ from tqdm import tqdm
 
 DEFAULT_MODEL = "deepseek-v4-flash"
 DEFAULT_BASE_URL = "https://api.deepseek.com"
+PROMPT_VERSION = "semantic-aspect-slot-v3-2026-07-16"
+
+INTENT_DIMENSIONS = {
+    "color",
+    "pattern_graphic_text",
+    "material_texture",
+    "shape_fit",
+    "size_length",
+    "sleeve",
+    "neckline_collar",
+    "coverage_exposure",
+    "style_formality",
+    "object_count",
+    "object_identity_category",
+    "add_remove_replace",
+    "layout_position_relation",
+    "scene_background_lighting",
+    "other",
+}
 
 
 SYSTEM_PROMPT = """\
-You are an expert annotator for composed image retrieval queries.
+You are a careful expert annotator for composed image retrieval (CIR) queries.
+These annotations measure semantic modification-intent counts. Consistent
+semantic units and deduplication matter more than syntactic fragmentation.
 
 Task:
-Given one text query, decide whether it contains one modification intent or
-multiple modification intents.
+Given a dataset name and one text query, return the smallest set of distinct,
+non-redundant, independently verifiable visual changes. Represent every change
+as one semantic slot: (object_or_region, attribute_dimension, attribute_aspect),
+plus one faithful single-intent query.
 
-Definitions:
-- A modification intent is one separately actionable desired change, such as
-  color, pattern, material, shape, size, count, layout, object category, style,
-  visible attribute, or adding/removing/replacing an object or scene property.
-- Do not double-count repeated or synonymous wording.
+Required internal procedure (do not reveal this reasoning):
+1. Enumerate every meaningful visual proposition in the full input, including
+   each adjective, comparative, negation, action, object, and spatial relation.
+2. Assign one object_or_region, one allowed attribute_dimension, and one concise
+   snake_case attribute_aspect to each. The aspect names the exact property or
+   relation without including its requested value, for example overall_color,
+   sleeve_length, graphic_content, distance_to_camera, facing_direction,
+   support_on_hand, or position_relative_to_lake.
+3. Merge candidates only when object/region, dimension, and aspect are all the
+   same. Do not merge merely because two aspects share a broad dimension.
+4. Audit coverage: every meaningful source proposition must be represented by a
+   final slot or be explainable as a duplicate, refinement, no-change fragment,
+   or an inherent detail of one add/remove/replace operation.
+5. Audit atomicity: every single_intent_query must express only its declared slot.
 
-Output rules:
-1. Return one JSON object only. Do not use markdown or explanations.
-2. If the query contains multiple intents, set "intent_type" to
-   "multi_intent" and set "single_intent_queries" to multiple strings.
-3. For multi_intent, every string in "single_intent_queries" must be an exact
-   contiguous substring copied from the input query. Do not rewrite words, do
-   not add words, do not change word order.
-4. For multi_intent, each string should contain only one modification intent.
-   Split adjacent attributes into separate minimal substrings whenever possible.
-5. If the query contains one intent, set "intent_type" to "single_intent" and
-   set "single_intent_queries" to a list with exactly one weaker or more
-   general version of the query.
-6. For single_intent, the weaker version may paraphrase, but it must not
-   strengthen or add new details.
+Allowed attribute_dimension values (use exactly one of these strings):
+- color
+- pattern_graphic_text
+- material_texture
+- shape_fit
+- size_length
+- sleeve
+- neckline_collar
+- coverage_exposure
+- style_formality
+- object_count
+- object_identity_category
+- add_remove_replace
+- layout_position_relation
+- scene_background_lighting
+- other
+
+Atomicity rules:
+- A color change and a sleeve change are two intents because they occupy two
+  independently verifiable dimensions.
+- Compound descriptions can contain multiple slots. For example, "smaller square
+  room" has both size_length and shape_fit; "blue shirt with a character" has
+  both color and pattern_graphic_text.
+- One object can have multiple independent aspects within one broad dimension.
+  For example, being farther from the camera and resting on a hand are two
+  layout_position_relation intents with aspects distance_to_camera and
+  support_on_hand. Facing right and standing in front of a lake are likewise two
+  distinct relation/pose aspects. Do not merge either pair.
+- Each intent's single_intent_query must express only its declared dimension.
+  Never put two dimensions into one query string.
+- Keep a coherent add/remove/replace operation together. Descriptive properties
+  of the object being added, removed, or replaced stay inside that one operation
+  rather than becoming extra color, size, or material intents.
+- Do not split nouns from modifiers or phrases into smaller word fragments.
+
+Mandatory slot-level deduplication:
+- Two mentions with the same object_or_region, attribute_dimension, and
+  attribute_aspect are one intent, including repetitions, synonyms, paraphrases,
+  entailments, refinements, or conflicting values. Keep one canonical slot and
+  the clearest supported value; a contradiction is annotation noise, not a
+  second intent.
+- Use the same canonical aspect name for semantic duplicates. A more general and
+  a more specific mention of one aspect count once. Examples:
+  "sleeves" + "short sleeves", "gray" + "lighter gray", and "graphic" +
+  "larger image" each form one slot when they refer to the same desired change.
+- The same dimension on different objects/regions, or different independently
+  actionable aspects on one object, may form separate slots. Use stable, concise
+  object_or_region and attribute_aspect names so duplicates align.
+- Connectors such as "and", "also", or "while" never create intents.
+- Ignore same/unchanged/already-present fragments when a real change exists. If
+  the whole query only says no change, return one "other" slot.
+
+Dataset-specific rule:
+- fashioniq input normally concatenates two human captions with "and". Both
+  describe the same target transformation. Align their slots first, then merge
+  repeated, refined, or conflicting descriptions across the two captions.
+- cirr has one caption. CIRR train and val must use exactly the same slot rules.
+
+Query-writing rule:
+- Write one short, natural, standalone single_intent_query for each final slot.
+- Limited paraphrasing is allowed for deduplication; an exact substring is not
+  required. Preserve direction and essential supported details. Invent nothing.
+- A one-intent query need not be weakened and may remain unchanged.
+
+Output rule:
+1. Return exactly one JSON object with no markdown or explanation.
+2. Put all final semantic slots in "intents". Do not emit duplicate
+   (object_or_region, attribute_dimension, attribute_aspect) triples.
+3. Use intent_type "single_intent" for exactly one item and "multi_intent" for
+   two or more items. The item count is the final semantic intent count.
 
 Examples:
-Input: Is solid black with no sleeves and is black with straps
-Output: {"intent_type":"multi_intent","single_intent_queries":["Is solid black","with no sleeves","with straps"]}
+Input dataset: fashioniq
+Input query: Is gray and is grey
+Output: {"intent_type":"single_intent","intents":[{"object_or_region":"garment","attribute_dimension":"color","attribute_aspect":"overall_color","single_intent_query":"is gray"}]}
 
-Input: Is short sleeved and has a collar and is grey with shorter sleeves
-Output: {"intent_type":"multi_intent","single_intent_queries":["Is short sleeved","has a collar","is grey","shorter sleeves"]}
+Input dataset: fashioniq
+Input query: Is short sleeved and has a collar and is grey with shorter sleeves
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"garment sleeves","attribute_dimension":"sleeve","attribute_aspect":"sleeve_length","single_intent_query":"has shorter sleeves"},{"object_or_region":"garment neckline","attribute_dimension":"neckline_collar","attribute_aspect":"collar_presence","single_intent_query":"has a collar"},{"object_or_region":"garment","attribute_dimension":"color","attribute_aspect":"overall_color","single_intent_query":"is grey"}]}
 
-Input: Is a lighter color
-Output: {"intent_type":"single_intent","single_intent_queries":["is lighter"]}
+Input dataset: fashioniq
+Input query: Has a larger graphic and has a bigger image
+Output: {"intent_type":"single_intent","intents":[{"object_or_region":"garment graphic","attribute_dimension":"pattern_graphic_text","attribute_aspect":"graphic_size","single_intent_query":"has a larger graphic"}]}
 
-Input: Table and chairs turn to more dark color and has a gray carpet
-Output: {"intent_type":"multi_intent","single_intent_queries":["turn to more dark color","has a gray carpet"]}
+Input dataset: fashioniq
+Input query: Is dark blue and is blue with a different character
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"garment","attribute_dimension":"color","attribute_aspect":"overall_color","single_intent_query":"is dark blue"},{"object_or_region":"garment graphic","attribute_dimension":"pattern_graphic_text","attribute_aspect":"graphic_content","single_intent_query":"has a different character"}]}
 
-Input: has six white chairs
-Output: {"intent_type":"single_intent","single_intent_queries":["has chairs"]}
+Input dataset: fashioniq
+Input query: Is solid black with no sleeves and is black with straps
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"garment","attribute_dimension":"color","attribute_aspect":"overall_color","single_intent_query":"is solid black"},{"object_or_region":"garment sleeves","attribute_dimension":"sleeve","attribute_aspect":"sleeve_presence","single_intent_query":"is sleeveless"},{"object_or_region":"garment straps","attribute_dimension":"other","attribute_aspect":"strap_presence","single_intent_query":"has straps"}]}
+
+Input dataset: cirr
+Input query: Table and chairs turn to more dark color and has a gray carpet
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"table and chairs","attribute_dimension":"color","attribute_aspect":"overall_color","single_intent_query":"table and chairs are darker"},{"object_or_region":"carpet","attribute_dimension":"add_remove_replace","attribute_aspect":"object_presence","single_intent_query":"has a gray carpet"}]}
+
+Input dataset: cirr
+Input query: Remove the small red vase
+Output: {"intent_type":"single_intent","intents":[{"object_or_region":"vase","attribute_dimension":"add_remove_replace","attribute_aspect":"object_presence","single_intent_query":"remove the small red vase"}]}
+
+Input dataset: cirr
+Input query: Square smaller room, a table in the center and colorful shirts hanging from the ceiling.
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"room","attribute_dimension":"shape_fit","attribute_aspect":"room_shape","single_intent_query":"square room"},{"object_or_region":"room","attribute_dimension":"size_length","attribute_aspect":"overall_size","single_intent_query":"smaller room"},{"object_or_region":"table","attribute_dimension":"layout_position_relation","attribute_aspect":"position_in_room","single_intent_query":"table in the center"},{"object_or_region":"shirts","attribute_dimension":"color","attribute_aspect":"overall_color","single_intent_query":"colorful shirts"},{"object_or_region":"shirts","attribute_dimension":"layout_position_relation","attribute_aspect":"support_from_ceiling","single_intent_query":"shirts hanging from the ceiling"}]}
+
+Input dataset: cirr
+Input query: Make the human face the camera with less gear
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"human","attribute_dimension":"layout_position_relation","attribute_aspect":"facing_direction","single_intent_query":"human faces the camera"},{"object_or_region":"human gear","attribute_dimension":"add_remove_replace","attribute_aspect":"gear_amount","single_intent_query":"human has less gear"}]}
+
+Input dataset: cirr
+Input query: The birds are a little more distant and are on a human hand.
+Output: {"intent_type":"multi_intent","intents":[{"object_or_region":"birds","attribute_dimension":"layout_position_relation","attribute_aspect":"distance_to_camera","single_intent_query":"birds are a little more distant"},{"object_or_region":"birds","attribute_dimension":"layout_position_relation","attribute_aspect":"support_on_hand","single_intent_query":"birds are on a human hand"}]}
 
 JSON schema:
 {
   "intent_type": "multi_intent" or "single_intent",
-  "single_intent_queries": ["..."]
+  "intents": [
+    {
+      "object_or_region": "...",
+      "attribute_dimension": "one allowed value",
+      "attribute_aspect": "concise snake_case property or relation",
+      "single_intent_query": "..."
+    }
+  ]
 }
 """
 
@@ -298,83 +415,60 @@ def normalize_item(text: Any) -> str:
     return normalized
 
 
-def find_source_substring(source: str, candidate: str) -> str | None:
-    candidate = candidate.strip()
-
-    source_lower = source.lower()
-    candidate_lower = candidate.lower()
-    pos = source_lower.find(candidate_lower)
-    if pos >= 0:
-        return source[pos : pos + len(candidate)]
-
-    # Accept differences that only come from repeated or collapsed whitespace in
-    # the raw query captions, while still requiring a contiguous source span.
-    whitespace_pattern = r"\s+".join(re.escape(part) for part in candidate.split())
-    if whitespace_pattern:
-        match = re.search(whitespace_pattern, source, flags=re.IGNORECASE)
-        if match is not None:
-            return source[match.start() : match.end()]
-
-    trimmed = candidate.strip(" .,;:")
-    if trimmed != candidate:
-        return find_source_substring(source, trimmed)
-
-    return None
-
-
-def clean_source_substring(source: str, candidate: str) -> str:
-    variants = [candidate]
-    without_leading_connector = re.sub(
-        r"^(?:and|or)\s+",
-        "",
-        candidate.strip(),
-        flags=re.IGNORECASE,
-    )
-    variants.append(without_leading_connector)
-
-    for variant in variants:
-        source_substring = find_source_substring(source, variant)
-        if source_substring is not None:
-            return source_substring.strip()
-
-    raise ValueError(
-        "multi_intent query is not a contiguous substring of the input: "
-        f"{candidate!r}"
-    )
-
-
-def validate_model_result(text_query: str, parsed: dict[str, Any]) -> dict[str, Any]:
+def validate_model_result(parsed: dict[str, Any]) -> dict[str, Any]:
     intent_type = str(parsed.get("intent_type", "")).strip().lower()
     if intent_type not in {"multi_intent", "single_intent"}:
         raise ValueError(f"Invalid intent_type: {parsed.get('intent_type')!r}")
 
-    raw_queries = parsed.get("single_intent_queries")
-    if not isinstance(raw_queries, list):
-        raise ValueError("single_intent_queries must be a list")
+    raw_intents = parsed.get("intents")
+    if not isinstance(raw_intents, list) or not raw_intents:
+        raise ValueError("intents must be a non-empty list")
 
-    queries = [normalize_item(item) for item in raw_queries]
-    seen: set[str] = set()
-    deduped: list[str] = []
-    for query in queries:
-        if query not in seen:
-            deduped.append(query)
-            seen.add(query)
-    queries = deduped
+    intent_metadata: list[dict[str, str]] = []
+    seen_slots: set[tuple[str, str, str]] = set()
+    for item in raw_intents:
+        if not isinstance(item, dict):
+            raise ValueError(f"intent item must be an object: {item!r}")
+        object_or_region = normalize_item(item.get("object_or_region"))
+        dimension = normalize_item(item.get("attribute_dimension")).casefold()
+        if dimension not in INTENT_DIMENSIONS:
+            raise ValueError(f"unsupported attribute_dimension: {dimension!r}")
+        aspect = normalize_item(item.get("attribute_aspect")).casefold()
+        if not re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", aspect):
+            raise ValueError(
+                "attribute_aspect must be a concise snake_case identifier: "
+                f"{aspect!r}"
+            )
+        query = normalize_item(item.get("single_intent_query"))
+        slot = (object_or_region.casefold(), dimension, aspect)
+        if slot in seen_slots:
+            raise ValueError(
+                "duplicate semantic slot; merge repeated/refined/conflicting "
+                f"mentions before returning: {slot!r}"
+            )
+        seen_slots.add(slot)
+        intent_metadata.append(
+            {
+                "object_or_region": object_or_region,
+                "attribute_dimension": dimension,
+                "attribute_aspect": aspect,
+                "single_intent_query": query,
+            }
+        )
+
+    queries = [item["single_intent_query"] for item in intent_metadata]
 
     if intent_type == "multi_intent":
         if len(queries) < 2:
             raise ValueError("multi_intent output must contain at least two queries")
-
-        queries = [clean_source_substring(text_query, query) for query in queries]
     else:
         if len(queries) != 1:
             raise ValueError("single_intent output must contain exactly one query")
-        if queries[0].strip().lower() == text_query.strip().lower():
-            raise ValueError("single_intent weakened query is identical to the input")
 
     return {
         "intent_type": intent_type,
         "single_intent_queries": queries,
+        "intent_metadata": intent_metadata,
     }
 
 
@@ -402,9 +496,10 @@ def call_deepseek_one(
                 f"Input query: {text_query}\n"
                 f"Validation error: {last_error}\n"
                 f"Previous answer: {last_raw_output or '<empty>'}\n\n"
-                "Return one corrected JSON object only. For multi_intent, every "
-                "single_intent_queries item must be a contiguous substring copied "
-                "from the input query. Do not invent helper verbs or rewrite words."
+                "Return one corrected JSON object only. Make intent_type agree "
+                "with the number of non-empty, semantically deduplicated intent "
+                "objects. Use one allowed dimension and one canonical snake_case "
+                "aspect per unique semantic slot; do not add unsupported details."
             )
         try:
             response = client.chat.completions.create(
@@ -429,7 +524,7 @@ def call_deepseek_one(
                 raise RuntimeError("model returned empty JSON content")
             last_raw_output = raw_output.strip()
             parsed = parse_json_object(raw_output)
-            return validate_model_result(text_query, parsed), last_raw_output
+            return validate_model_result(parsed), last_raw_output
         except Exception as exc:
             last_error = exc
             if attempt == max_retries - 1:
@@ -464,6 +559,7 @@ def process_one(
             "status": "ok",
             "error": None,
             "model_name": model,
+            "prompt_version": PROMPT_VERSION,
             "created_at": utc_now(),
         }
     except Exception as exc:
@@ -475,6 +571,7 @@ def process_one(
             "status": "error",
             "error": str(exc),
             "model_name": model,
+            "prompt_version": PROMPT_VERSION,
             "created_at": utc_now(),
         }
 
@@ -498,6 +595,15 @@ def sort_entry(entry: dict[str, Any]) -> tuple[str, str]:
     return (entry.get("text_query", ""), entry.get("query_id", ""))
 
 
+def is_current_prompt_success(entry: dict[str, Any] | None) -> bool:
+    """Return whether a progress entry is reusable for the active prompt."""
+    return bool(
+        entry
+        and entry.get("status") == "ok"
+        and entry.get("prompt_version") == PROMPT_VERSION
+    )
+
+
 def save_outputs(
     output_dir: Path,
     entries: list[dict[str, Any]],
@@ -513,7 +619,7 @@ def save_outputs(
 
     query_mapping: dict[str, list[str]] = {}
     for entry in sorted(entries, key=sort_entry):
-        if entry.get("status") != "ok":
+        if not is_current_prompt_success(entry):
             continue
         queries = entry.get("single_intent_queries") or []
         if not queries:
@@ -545,8 +651,10 @@ def save_outputs(
                 "query_id": query_id,
                 "intent_type": entry.get("intent_type"),
                 "single_intent_queries": entry.get("single_intent_queries", []),
+                "intent_metadata": entry.get("intent_metadata", []),
                 "status": entry.get("status", "missing"),
                 "error": entry.get("error"),
+                "prompt_version": entry.get("prompt_version", PROMPT_VERSION),
             }
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -575,8 +683,10 @@ def build_summary(
     summary: dict[str, Any] = {
         "created_at": utc_now(),
         "model": model,
+        "prompt_version": PROMPT_VERSION,
         "base_url": base_url,
         "dataset": dataset,
+        "splits": sorted({sample["split"] for sample in samples}),
         "total_samples": len(samples),
         "unique_queries": len(entries),
         "ok_queries": 0,
@@ -588,7 +698,7 @@ def build_summary(
     }
 
     for entry in entries:
-        if entry.get("status") == "ok":
+        if is_current_prompt_success(entry):
             summary["ok_queries"] += 1
             if entry.get("intent_type") == "multi_intent":
                 summary["multi_intent_queries"] += 1
@@ -653,7 +763,7 @@ def main() -> None:
         nargs="+",
         default=None,
         choices=["train", "val", "test1"],
-        help="Splits to process. Defaults to train val for FashionIQ and train for CIRR.",
+        help="Splits to process. Defaults to train val for both FashionIQ and CIRR.",
     )
     parser.add_argument(
         "--dress-types",
@@ -717,7 +827,7 @@ def main() -> None:
 
     splits = args.splits
     if splits is None:
-        splits = ["train", "val"] if args.dataset == "fashioniq" else ["train"]
+        splits = ["train", "val"]
 
     output_dir = Path(
         args.output_dir
@@ -748,6 +858,11 @@ def main() -> None:
         raise RuntimeError(f"Please set the {args.api_key_env} environment variable")
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    with open(output_dir / "annotation_prompt.txt", "w") as f:
+        f.write(f"Prompt version: {PROMPT_VERSION}\n\n")
+        f.write(SYSTEM_PROMPT)
+        if not SYSTEM_PROMPT.endswith("\n"):
+            f.write("\n")
     progress_file = output_dir / "single_intent_progress.jsonl"
 
     latest_progress = read_latest_progress(progress_file)
@@ -755,7 +870,14 @@ def main() -> None:
     completed_ids = {
         query_id
         for query_id, entry in latest_progress.items()
-        if query_id in task_ids and (entry.get("status") == "ok" or not args.retry_errors)
+        if query_id in task_ids
+        and (
+            is_current_prompt_success(entry)
+            or (
+                not args.retry_errors
+                and entry.get("prompt_version") == PROMPT_VERSION
+            )
+        )
     }
     remaining = [task for task in tasks if task["query_id"] not in completed_ids]
 
@@ -816,7 +938,7 @@ def main() -> None:
         remaining = [
             task
             for task in tasks
-            if latest_progress.get(task["query_id"], {}).get("status") != "ok"
+            if not is_current_prompt_success(latest_progress.get(task["query_id"]))
         ]
         print(f"Retrying remaining error/missing queries: {len(remaining)}")
 
@@ -833,6 +955,7 @@ def main() -> None:
                 "status": "error",
                 "error": "missing generation",
                 "model_name": args.model,
+                "prompt_version": PROMPT_VERSION,
                 "created_at": utc_now(),
             }
         entries.append(entry)
