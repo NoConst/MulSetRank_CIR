@@ -184,6 +184,7 @@ class FashionIQDataset(Dataset):
                 raise ValueError("dress_type should be in ['dress', 'shirt', 'toptee']")
 
         self.preprocess = preprocess
+
         # get triplets made by (reference_image, target_image, a pair of relative captions)
         self.triplets: List[dict] = []
         for dress_type in dress_types:
@@ -349,6 +350,7 @@ class CIRRDataset(Dataset):
         # get a mapping from image name to relative path
         with open(dataset_path / 'cirr_dataset' / 'CIRR' / 'cirr' / 'image_splits' / f'split.rc2.{split}.json') as f:
             self.name_to_relpath = json.load(f)
+
         print(f"CIRR {split} dataset in {mode} mode initialized")
 
     def __getitem__(self, index):

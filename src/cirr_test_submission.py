@@ -15,11 +15,7 @@ from tqdm import tqdm
 from transformers import CLIPModel, CLIPTokenizer
 
 from cir_fusion import compose_image_features, compose_query_features, load_cir_fusion
-from clip_ance_utils import (
-    extract_clip_image_features,
-    extract_clip_text_features,
-    get_model_logit_scale,
-)
+from clip_ance_utils import get_model_logit_scale
 from data_utils import CIRRDataset, base_path, targetpad_transform
 from utils import collate_fn, device
 
@@ -219,10 +215,7 @@ def extract_clip_index_features(
         images = images.to(device, non_blocking=device.type == "cuda")
         with torch.no_grad():
             with autocast_if_available():
-                raw_image_features = extract_clip_image_features(
-                    clip_model,
-                    pixel_values=images,
-                )
+                raw_image_features = clip_model.get_image_features(pixel_values=images)
                 raw_image_features = F.normalize(raw_image_features, dim=-1)
                 image_features = compose_image_features(clip_model, raw_image_features)
             all_features.append(image_features.cpu())
@@ -248,7 +241,7 @@ def encode_text(clip_model, tokenizer, captions: List[str]) -> torch.Tensor:
 
     with torch.no_grad():
         with autocast_if_available():
-            text_features = extract_clip_text_features(clip_model, **tokenized)
+            text_features = clip_model.get_text_features(**tokenized)
     return text_features
 
 
