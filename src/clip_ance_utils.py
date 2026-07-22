@@ -955,16 +955,17 @@ def compute_intent_orthogonality_loss(
     Soft orthogonality loss between intents.
 
     For a multi-intent query T=(A_1, ..., A_k) with k >= 2, encourage the
-    retrieval-space query features produced by the fusion head for each single
-    intent to be mutually orthogonal:
+    isolated edit directions produced by the fusion head for each single intent
+    to be mutually orthogonal:
 
-        <f(I, A_i), f(I, A_j)> ~= 0    (i != j)
+        d_iso_i = f(I, A_i) - f(I, empty)
+        <d_iso_i, d_iso_j> ~= 0    (i != j)
 
-    This encourages query representations for different intents to be
+    This encourages edit directions for different intents to be
     disentangled, so one intent is less likely to be pulled by another. The
-    embeddings are first L2-normalized along the feature dimension, then the
+    directions are first L2-normalized along the feature dimension, then the
     differentiable soft orthogonality penalty is computed as:
-    2 / (K * (K - 1)) * sum_{i<j} (<e_i, e_j>)^2
+    2 / (K * (K - 1)) * sum_{i<j} (<d_iso_i, d_iso_j>)^2
 
     Active only for cross-attention fusion modules; other fusion types return 0.
     """
@@ -1013,15 +1014,24 @@ def compute_intent_orthogonality_loss(
         # Isolated single-intent fusion outputs: [sum_k, D]
         single_query_features = fusion_module(repeated_ref_features, single_text_features)
 
+        # Reference anchors represent f(I, empty) in the same retrieval space.
+        # They are fixed anchors, consistent with the isolated edit direction
+        # used by the intent consistency loss.
+        with torch.no_grad():
+            ref_anchor_features = compose_image_features(
+                model,
+                ref_features[multi_indices],
+            )
+
     losses = []
     offset = 0
     for j in range(len(multi_indices)):
         num_intents = len(multi_intent_texts[j])
         end = offset + num_intents
 
-        # Compute soft orthogonality directly from each single-intent fused query feature.
         single_queries = single_query_features[offset:end]  # [k, D]
-        losses.append(_compute_soft_orthogonality_loss(single_queries))
+        isolated_edit_directions = single_queries - ref_anchor_features[j].unsqueeze(0)
+        losses.append(_compute_soft_orthogonality_loss(isolated_edit_directions))
 
         offset = end
 
