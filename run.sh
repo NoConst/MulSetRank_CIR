@@ -110,7 +110,7 @@ nohup setsid .conda/mulsetrank-cir/bin/deepspeed \
 echo $!
 
 nohup setsid .conda/mulsetrank-cir/bin/deepspeed \
-    --include localhost:0 \
+    --include localhost:1 \
     --master_port 32102 \
     src/deepspeed_clip_ance_train.py \
     --dataset CIRR \
