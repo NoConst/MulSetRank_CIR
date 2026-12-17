@@ -1,0 +1,34 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor}
+\usepackage[margin=0.85in]{geometry}
+\definecolor{ink}{HTML}{173F58}
+\pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
+\begin{document}
+{\large\bfseries\color{ink} Response to Reviewer SQBY}\hfill{\small Submission 6020}\par
+{\color{ink}\hrule height 0.7pt}\vspace{3pt}
+\fontsize{11}{13}\selectfont
+{\bfseries\color{ink} Q1. Independent verification}\par
+We thank the reviewer for highlighting the importance of independent verification. We agree that using DeepSeek-V4-Flash for both edit generation and the original audit in Table S1 limits that audit's independence. To address this concern, we did not use human annotators for this additional check; instead, we used different models to provide independent rechecks. GPT-6.2 and Kimi 3.1 Pro served as external judges, while DeepSeek-V4-Flash repeated its audit on the same 400 stratified samples (200 per dataset). All three used the same prompt without access to prior verdicts, and a sample passed only when all four criteria were satisfied.\par
+\par{\centering\(\displaystyle
+\begin{array}{lcccc} \hline \text{Model} & \text{FashionIQ} & \text{CIRR} & \text{Total} & \text{Pass rate} \\
+\hline \text{DeepSeek-V4-Flash} & 145 & 176 & 321 & {80.25\%} \\
+\text{GPT-6.2} & 145 & 142 & 287 & {71.75\%} \\
+\text{Kimi 3.1 Pro} & 152 & 171 & 323 & {80.75\%} \\
+\hline \end{array}
+\)\par}
+The two external judges, GPT-6.2 and Kimi 3.1 Pro, gave the same pass/fail verdict on 348 of the 400 samples (87.0\%; Cohen's $\kappa=0.645$). Both accepted 279 samples and flagged 69; of these 69, 45 had passed the original audit. We also found nine single-edit samples that DeepSeek had incorrectly flagged as redundant. However, all nine also failed another criterion, so correcting these redundancy flags would not change DeepSeek's overall pass rate. In the revision, we will clarify that these results provide a cross-model consistency check and do not replace human verification.\par
+{\bfseries\color{ink} Q2. Training and inference cost}\par
+Base and CLEAR used ViT-H/14, LoRA, batch size 16, seven epochs and one RTX 5880 Ada (seed 41). Training time includes validation and gallery refreshes and excludes offline decomposition. The last column gives peak allocated memory during inference.\par
+\par{\centering\(\displaystyle
+\begin{array}{llrrr} \hline \text{Dataset} & \text{Model} & \text{Train (h)} & \text{Query (ms)} & \text{Peak (GiB)} \\
+\hline \text{FashionIQ} & \text{Base} & 1.36 & 29.65 & 3.85 \\
+ & \text{CLEAR} & 6.80 & 29.16 & 3.85 \\
+\hline \text{CIRR} & \text{Base} & 1.92 & 29.79 & 3.85 \\
+ & \text{CLEAR} & 10.88 & 29.24 & 3.85 \\
+\hline \end{array}
+\)\par}
+We timed 100 matched queries per dataset at batch size one on a shared RTX 5880 Ada, using a completed Base checkpoint and an interim CLEAR checkpoint. Timing includes tokenization, text encoding and fusion with cached references, excluding search. Neither model calls an LLM at inference. TME averaged 25.04 ms with a 2.58 GiB peak on the same CIRR queries. Training memory peaks and TME training time are unavailable.\par
+{\bfseries\color{ink} Q3. Clarification of sample counts in Figure 6}\par
+Thank you for pointing this out. In the original text ``($K_i=1$, 599)'', $K_i$ is the number of modification intents in a query, so $K_i=1$ denotes a single-intent query; 599 is the number of such queries in the FashionIQ validation set. We agree that it can be misread as 1,599 queries and apologize for the ambiguity. For clarity, we will use ``$K_i=1$ ($n=599$)'' and ``$K_i\geq2$ ($n=5{,}417$)'', and unify the figure fonts, including ``effect'' in Fig. 3.\par
+\end{document}

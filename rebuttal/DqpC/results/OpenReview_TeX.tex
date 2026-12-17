@@ -1,0 +1,39 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor}
+\usepackage[margin=0.85in]{geometry}
+\definecolor{ink}{HTML}{173F58}
+\pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
+\begin{document}
+{\large\bfseries\color{ink} Response to Reviewer DqpC}\hfill{\small Submission 6020}\par
+{\color{ink}\hrule height 0.7pt}\vspace{3pt}
+\fontsize{10.5}{12.5}\selectfont
+{\bfseries\color{ink} Q1. Does semantic decomposition explain the gain?}\par
+CLEAR scores 67.44 $\pm$ 0.29 FashionIQ AVG over three seeds, 1.27 points above the strongest published baseline. Table S2 tests robustness. At 50\% corruption, half the multi-intent queries remain intact. Augmentation could explain part of the gain.\par
+We prepared random splits favoring conjunctions and punctuation. The control preserves K for all 15,908 FashionIQ and 17,411 CIRR multi-intent training instances, the losses and nine mined negatives. We have no training result yet. A tie would support multiple query views without establishing a benefit from semantic boundaries.\par
+{\bfseries\color{ink} Q2. TEMA}\par
+Table 1 cites TEMA's published 63.61 AVG because TEMA explicitly models multiple modifications. In our reproduction, the same checkpoint scored 53.36 on the full FashionIQ gallery and 60.88 on the query-involved gallery. We will label the published figure and avoid interpreting its gap to SPRC. Fig. 6 reruns SPRC and TME.\par
+{\bfseries\color{ink} Q3. Reliability of the tiers}\par
+All four means follow the proposed order on 123/200 validation queries (61.5\%). One inversion breaks this ordering. Among cross-tier pairs with unequal VLM counts, the higher tier satisfies more edits in 3,087/3,629 cases (85.1\%). The 61.5\% comes from validation. Filtering or confidence weighting would require separate training annotations. Eq. (18) fixes the per-image ratio at $1/e$. We have no spacing ablation.\par
+We replayed identical mined candidates for seven epochs on FashionIQ (seed 41). Uniform preserves the target and in-batch probabilities and spreads the mined mass equally over nine negatives. The table reports AVG.\par
+\par{\centering\(\displaystyle
+\begin{array}{lrrr} \hline \text{FashionIQ} & \text{One-hot} & \text{Uniform} & \text{Graded} \\
+\hline \text{AVG} & 64.819 & 65.629 & 66.745 \\
+\hline \end{array}
+\)\par}
+Grading adds 1.12 points over Uniform using unrounded scores. Collapsing all 24 negatives into one tier remains untested. On CIRR, CLEAR leads global R@1/5/10, exceeds ConeSep by 0.07 AVG points and trails on subset R@1 (80.46 vs. 81.23).\par
+Full CLEAR leads all four Table 3 columns. The IC gain in CIRR mean subset recall is +3.41 over Base and +0.17 alongside Rank and Orth. The latter compares a three-seed mean with a single run. The 67.26 and 67.11 values come from separate sweeps at the same nominal setting. We will clarify this and avoid overinterpreting small differences.\par
+{\bfseries\color{ink} Q4. Aggregation}\par
+We used $T_g=0.2$ in Eq. (9) and $\epsilon=0.1$ in Eqs. (8) and (11). On the 200 Table 4 queries, replacing softmax with uniform weights at fixed interim checkpoints changed mean reconstruction cosine from 0.895 to 0.890 on FashionIQ and 0.895 to 0.880 on CIRR. Softmax favors aligned edits by design. Uniform and residual training remain untested.\par
+{\bfseries\color{ink} Q5. Single-intent expressions}\par
+We apologize for the prompt version mismatch. Training reuses a cached edit without guaranteed weakening. GPT-6.2 and Kimi 3.1 Pro agreed on 130/134 comparisons. The last column counts disagreements.\par
+\par{\centering\(\displaystyle
+\begin{array}{lrrrr} \hline \text{Dataset} & \text{Equivalent} & \text{Weaker} & \text{Other} & \text{Disagree} \\
+\hline \text{FashionIQ} & 46 & 14 & 4 & 3 \\
+\text{CIRR} & 58 & 8 & 0 & 1 \\
+\hline \text{Total} & 104 & 22 & 4 & 4 \\
+\hline \end{array}
+\)\par}
+Of 61 audited CIRR texts found in training, both judged seven weaker. We will describe the auxiliary view in Eq. (5) and Appendix A. Its mining benefit remains untested.\par
+{\bfseries\color{ink} Cost.} Seven epochs on one RTX 5880 Ada took 6.80/10.88 hours (FashionIQ/CIRR), including gallery refreshes each epoch. A separate pass took 435/160 seconds. Per multi-intent query, IC adds K isolated and K leave-one-out views, Orth recomputes K isolated views, and mining uses partial and reference views. We cached 23,566/32,048 distinct training and validation texts. Peak allocation for a single query with cached references was 3.85 GiB. Billed tokens and training peaks were not logged.\par
+\end{document}

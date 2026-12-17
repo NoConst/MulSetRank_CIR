@@ -1,0 +1,50 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor}
+\usepackage[margin=0.85in]{geometry}
+\definecolor{ink}{HTML}{173F58}
+\pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
+\begin{document}
+{\large\bfseries\color{ink} Response to Reviewer xtLB}\hfill{\small Submission 6020}\par
+{\color{ink}\hrule height 0.7pt}\vspace{3pt}
+\fontsize{11}{13}\selectfont
+{\bfseries\color{ink} Q1. Ablation of intent-grading strategies with fixed candidates.}\par
+We thank the reviewer for this important suggestion. Table 3 indeed combines mining, the listwise objective, and grading. This experiment evaluates only the Listwise Ranking (Rank) component on both datasets, with IC and Orth disabled in all runs. One-hot/Uniform/Graded replayed Rank's recorded nine negative IDs and batches with fixed in-batch loss and listwise weight. One-hot puts all listwise mass on the target; Uniform preserves target/in-batch probabilities and distributes the mined-negative mass equally among the nine negatives; Graded applies $H>P>R$. FashionIQ training images were deduplicated by ID. AVG follows each dataset's standard definition, and the best result in each column is bolded.\par
+\par{\centering\(\displaystyle
+\begin{array}{c} \hline \text{FashionIQ} \\[3pt] \begin{array}{lrrr} \hline \text{Method} & \text{R@10} & \text{R@50} & \text{AVG} \\
+\hline \text{Base} & 53.40 & 75.61 & 64.505 \\
+\text{One-hot} & 54.52 & 75.12 & 64.819 \\
+\text{Uniform} & 55.06 & 76.20 & 65.629 \\
+\text{Graded} & \mathbf{56.41} & \mathbf{77.08} & \mathbf{66.745} \\
+\hline \end{array} \end{array} \qquad \begin{array}{c} \hline \text{CIRR} \\[3pt] \begin{array}{lrrr} \hline \text{Method} & \text{Mean global R} & \text{Mean subset R} & \text{AVG} \\
+\hline \text{Base} & 79.23 & 84.68 & 75.939 \\
+\text{One-hot} & 81.05 & 87.39 & 79.879 \\
+\text{Uniform} & 81.96 & 87.99 & 80.495 \\
+\text{Graded} & \mathbf{82.96} & \mathbf{90.39} & \mathbf{83.162} \\
+\hline \end{array} \end{array}
+\)\par}
+Graded achieves the best results on both datasets across all reported metrics, supporting an additional contribution from intent-graded supervision beyond negative mining and listwise training. These single-seed controls are separate from Table 3.\par
+{\bfseries\color{ink} Q2. Which partial match ranks higher?}\par
+We scored all non-target pairs with unequal strict VLM edit counts from Table 4. New seed-41 checkpoints scored the original pool directly. We report the percentage ranking the image satisfying more edits first, counting score ties as half. Gains are in percentage points.\par
+\par{\centering\(\displaystyle
+\begin{array}{lrrrrr} \hline \text{Comparison} & \text{Queries} & \text{Pairs} & \text{Base} & \text{CLEAR} & \text{Gain} \\
+\hline \text{All} & 194 & 4{,}415 & 65.55 & 79.91 & +14.36 \\
+\text{Within tier} & 185 & 786 & 44.91 & 57.63 & +12.72 \\
+\text{Across tiers} & 194 & 3{,}629 & 70.02 & 84.73 & +14.71 \\
+\hline \end{array}
+\)\par}
+The original CLEAR checkpoint selected this pool. Excluding reference images leaves 3,379 pairs. The gain is +8.52 points overall and +4.08 within groups (95\% query bootstrap CI [-0.55, 8.74]). Edit counts do not measure preservation of unchanged content.\par
+{\bfseries\color{ink} Q3. IC and intent groups}\par
+In Table 3, Rank provides the largest individual gain and full CLEAR leads all four columns. The ablations use one seed and CLEAR averages three. We cannot verify the original ablation seed. In a separate archived seed-41 run, CLEAR scored 56.74/77.51 on FashionIQ R@10/R@50 and 82.79/89.87 on CIRR mean global/subset recall.\par
+Using the Fig. 6 split, we compared the archived CLEAR and Base at the same seed. The table reports FashionIQ AVG.\par
+\par{\centering\(\displaystyle
+\begin{array}{lrrrr} \hline \text{Intent} & \text{Queries} & \text{Base} & \text{CLEAR} & \text{Gain} \\
+\hline \text{Single} & 599 & 67.26 & 69.48 & +2.22 \\
+\text{Multi} & 5{,}417 & 64.06 & 66.88 & +2.82 \\
+\hline \end{array}
+\)\par}
+The interval for the difference in gains includes zero (95\% CI [-1.34, 2.48]). Fig. 6 uses external baselines and reports gains of 0.55 and 2.47 points. In a new FashionIQ control replaying Full's candidates with Orth fixed, adding IC changed AVG from 66.86 to 67.39 (+0.53). This single run cannot establish consistency across seeds.\par
+{\bfseries\color{ink} Wording and implementation}\par
+On Table 4, replacing the full caption with concatenated edits while keeping the leave-one-out text fixed raised CLEAR's mean contextual–isolated cosine from 0.740 to 0.818 on FashionIQ and 0.688 to 0.752 on CIRR. This shows sensitivity to rewording and omissions. GPT-6.2 and Kimi 3.1 Pro both flagged missing content in 4/133 FashionIQ and 11/133 CIRR multi-intent texts. Neither check measures retrieval loss directly.\par
+We used $\epsilon=0.1$ and $T_g=0.2$. Eq. (15) allows the reference image. We apologize for the prompt version mismatch and will align Eq. (5) and Appendix A with the training prompt.\par
+\end{document}

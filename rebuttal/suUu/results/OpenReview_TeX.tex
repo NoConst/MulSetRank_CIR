@@ -1,0 +1,41 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor,multirow}
+\usepackage[margin=0.85in]{geometry}
+\definecolor{ink}{HTML}{173F58}
+\pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
+\begin{document}
+{\large\bfseries\color{ink} Response to Reviewer suUu}\hfill{\small Submission 6020}\par
+{\color{ink}\hrule height 0.7pt}\vspace{3pt}
+\fontsize{11}{13}\selectfont
+{\bfseries\color{ink} Q1. Single- and multi-intent retrieval on CIRR}\par
+Thank you for raising this important question. We have conducted additional experiments on CIRR for both single- and multi-intent queries. For SPRC and TME, we use their officially released checkpoints. The results are summarized below, with CLEAR scores averaged over three seeds.\par
+\par{\centering\(\displaystyle
+\begin{array}{llcccc} \hline \text{Intent} & \text{Method} & \text{R@5} & \text{Sub. R@1} & \text{AVG} & \text{GMR} \\
+\hline \multirow{3}{*}{\text{Single}} & \text{SPRC} & 83.04 & 81.02 & 82.03 & 2.17 \\
+ & \text{TME} & 83.40 & 81.94 & 82.67 & 2.16 \\
+ & \text{CLEAR} & 84.53 & 80.85 & {82.69} \pm 0.42 & 2.08 \\
+\hline \multirow{3}{*}{\text{Multi}} & \text{SPRC} & 85.01 & 80.12 & 82.57 & 2.01 \\
+ & \text{TME} & 85.64 & 81.08 & 83.36 & 1.99 \\
+ & \text{CLEAR} & 85.88 & 81.28 & {83.58} \pm 0.11 & 1.96 \\
+\hline \end{array}
+\)\par}
+CLEAR achieves the highest global R@5 and AVG, as well as the lowest GMR, in both groups, suggesting consistent effectiveness across single- and multi-intent retrieval. We will include these experimental results and further details in the appendix of the revised paper.\par
+{\bfseries\color{ink} Q2. Decomposition errors and retrieval}\par
+Thank you for this important question. In Table S1, 333 of 400 texts passed all four checks, leaving 67 flagged. We further categorized these flags using the original rationales, allowing category overlaps. GPT-6.2 and Kimi 3.1 Pro independently re-evaluated all 400 texts without seeing the original verdicts.\par
+{\bfseries\color{ink} Coverage (52).} These flags comprise 17 missing requirements, 16 lost details or relations, 9 conflicting source values, and 10 disputed paraphrases or boundaries. Both judges reproduced 12 of the 17 omission flags, but none of the other 35 coverage flags. Deletion removes a mining view: 1,577/4,050 affected FashionIQ examples and 2,187/4,339 affected CIRR examples fell from two edits to one, disabling IC and Orth.\par
+{\bfseries\color{ink} Faithfulness (3).} Both judges identified two cases confusing source and desired states; the third involved conflicting length requirements. Such unsupported edits may misdirect mining. Since replacement also removes a valid requirement, this test does not isolate hallucination alone.\par
+{\bfseries\color{ink} Atomicity (9) and redundancy (12).} Eight cases merged edits and one split a replacement. Merging may obscure distinct constraints, while repetition may overemphasize an edit during sampling. Redundancy comprised paraphrases or containment (5), conflicting values (3), and disputed attribute boundaries (4). Both judges reproduced only 1/9 atomicity flags but 9/12 redundancy flags, suggesting greater ambiguity in edit boundaries.\par
+{\bfseries\color{ink} Retrieval impact.} Only 11 flagged texts occur in validation, and inference uses the original query. We therefore perturbed approximately 25\% of multi-intent training queries using a fixed random seed and evaluated the unchanged multi-intent validation subsets. The table reports AVG changes in percentage points.\par
+\par{\centering\(\displaystyle
+\begin{array}{llcc} \hline \text{Error type} & \text{Perturbation} & \text{FashionIQ} & \text{CIRR} \\
+\hline \text{Coverage} & \text{Delete} & -0.21 & -0.31 \\
+\text{Faithfulness} & \text{Replace} & -0.38 & -0.14 \\
+\text{Atomicity} & \text{Merge} & -0.28 & -0.37 \\
+\text{Redundancy} & \text{Duplicate} & -0.40 & -0.20 \\
+\hline \end{array}
+\)\par}
+Merging combined adjacent edits, while duplication repeated one edit; both used the same examples as the deletion test. We observe small AVG decreases across all four perturbations (0.14--0.40 points), with the largest decreases from duplication on FashionIQ and merging on CIRR. We will include these results in the appendix of the revised paper.\par
+{\bfseries\color{ink} Q3. Weak-expression generator prompt}\par
+Thank you for pointing out this issue. We included the wrong version of the weak-expression generator prompt in Appendix A. We apologize for the confusion. We will replace it with the exact prompt used during training and align Eq. (5) with it.\par
+\end{document}
