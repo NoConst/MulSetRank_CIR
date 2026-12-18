@@ -1,6 +1,6 @@
 \documentclass[11pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
-\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor,multirow}
 \usepackage[margin=0.85in]{geometry}
 \definecolor{ink}{HTML}{173F58}
 \pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
@@ -19,16 +19,18 @@ We thank the reviewer for highlighting the importance of independent verificatio
 \)\par}
 The two external judges, GPT-6.2 and Kimi 3.1 Pro, gave the same pass/fail verdict on 348 of the 400 samples (87.0\%; Cohen's $\kappa=0.645$). Both accepted 279 samples and flagged 69; of these 69, 45 had passed the original audit. We also found nine single-edit samples that DeepSeek had incorrectly flagged as redundant. However, all nine also failed another criterion, so correcting these redundancy flags would not change DeepSeek's overall pass rate. In the revision, we will clarify that these results provide a cross-model consistency check and do not replace human verification.\par
 {\bfseries\color{ink} Q2. Training and inference cost}\par
-Base and CLEAR used ViT-H/14, LoRA, batch size 16, seven epochs and one RTX 5880 Ada (seed 41). Training time includes validation and gallery refreshes and excludes offline decomposition. The last column gives peak allocated memory during inference.\par
+We thank the reviewer for suggesting this comparison. We profiled SPRC and TME using their official implementations and CLEAR using our training code on the same RTX 5880 Ada. Each method was measured with batch size 128. Total training time is reported for the epoch counts specified by the official implementations. Train peak is the directly measured maximum GPU memory allocated by PyTorch during training.\par
 \par{\centering\(\displaystyle
-\begin{array}{llrrr} \hline \text{Dataset} & \text{Model} & \text{Train (h)} & \text{Query (ms)} & \text{Peak (GiB)} \\
-\hline \text{FashionIQ} & \text{Base} & 1.36 & 29.65 & 3.85 \\
- & \text{CLEAR} & 6.80 & 29.16 & 3.85 \\
-\hline \text{CIRR} & \text{Base} & 1.92 & 29.79 & 3.85 \\
- & \text{CLEAR} & 10.88 & 29.24 & 3.85 \\
+\begin{array}{llcccc} \hline \text{Dataset} & \text{Method} & \text{Batch size} & \text{Total train (h)} & \text{Train peak (GiB)} & \text{Query (ms)} \\
+\hline \text{FashionIQ} & \text{SPRC} & 128 & 4.04 & 22.56 & 17.78 \\
+ & \text{TME} & 128 & 4.69 & 16.60 & 6.25 \\
+ & \text{CLEAR (ours)} & 128 & 6.45 & 36.64 & 22.05 \\
+\hline \text{CIRR} & \text{SPRC} & 128 & 7.59 & 22.56 & 18.33 \\
+ & \text{TME} & 128 & 4.09 & 16.60 & 6.34 \\
+ & \text{CLEAR (ours)} & 128 & 9.60 & 36.76 & 22.41 \\
 \hline \end{array}
 \)\par}
-We timed 100 matched queries per dataset at batch size one on a shared RTX 5880 Ada, using a completed Base checkpoint and an interim CLEAR checkpoint. Timing includes tokenization, text encoding and fusion with cached references, excluding search. Neither model calls an LLM at inference. TME averaged 25.04 ms with a 2.58 GiB peak on the same CIRR queries. Training memory peaks and TME training time are unavailable.\par
+SPRC and TME used their official batch size of 128; CLEAR used the same batch size with gradient accumulation 1. Query latency averages the same 100 validation queries per dataset at batch size one, with cached reference features and one cached-target score, excluding gallery search. No method calls an LLM at inference. CLEAR's additional hard-negative mining contributes to its higher training time and peak GPU memory usage.\par
 {\bfseries\color{ink} Q3. Clarification of sample counts in Figure 6}\par
 Thank you for pointing this out. In the original text ``($K_i=1$, 599)'', $K_i$ is the number of modification intents in a query, so $K_i=1$ denotes a single-intent query; 599 is the number of such queries in the FashionIQ validation set. We agree that it can be misread as 1,599 queries and apologize for the ambiguity. For clarity, we will use ``$K_i=1$ ($n=599$)'' and ``$K_i\geq2$ ($n=5{,}417$)'', and unify the figure fonts, including ``effect'' in Fig. 3.\par
 \end{document}

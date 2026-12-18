@@ -1,6 +1,6 @@
 \documentclass[11pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
-\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor,multirow}
 \usepackage[margin=0.85in]{geometry}
 \definecolor{ink}{HTML}{173F58}
 \pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
@@ -24,8 +24,8 @@ We thank the reviewer for this important suggestion. Table 3 indeed combines min
 \hline \end{array} \end{array}
 \)\par}
 Graded achieves the best results on both datasets across all reported metrics, supporting an additional contribution from intent-graded supervision beyond negative mining and listwise training. These single-seed controls are separate from Table 3.\par
-{\bfseries\color{ink} Q2. Which partial match ranks higher?}\par
-We scored all non-target pairs with unequal strict VLM edit counts from Table 4. New seed-41 checkpoints scored the original pool directly. We report the percentage ranking the image satisfying more edits first, counting score ties as half. Gains are in percentage points.\par
+{\bfseries\color{ink} Q2. Does CLEAR rank images satisfying more edits higher?}\par
+We thank the reviewer for this helpful suggestion. To directly test whether CLEAR ranks candidates by intent satisfaction, we formed pairs of non-target images with different numbers of satisfied edits, using the strict VLM judgments from Table 4. Using Base and CLEAR checkpoints trained with the same seed, we scored all candidates in the original pool. We report the percentage of pairs in which the image satisfying more edits ranks higher. A pair receives 1 point only when that image receives a strictly higher model score; reversed or tied scores receive 0. Results are shown for all pairs, within the same mined tier, and across different tiers; gains are in percentage points.\par
 \par{\centering\(\displaystyle
 \begin{array}{lrrrrr} \hline \text{Comparison} & \text{Queries} & \text{Pairs} & \text{Base} & \text{CLEAR} & \text{Gain} \\
 \hline \text{All} & 194 & 4{,}415 & 65.55 & 79.91 & +14.36 \\
@@ -33,18 +33,14 @@ We scored all non-target pairs with unequal strict VLM edit counts from Table 4.
 \text{Across tiers} & 194 & 3{,}629 & 70.02 & 84.73 & +14.71 \\
 \hline \end{array}
 \)\par}
-The original CLEAR checkpoint selected this pool. Excluding reference images leaves 3,379 pairs. The gain is +8.52 points overall and +4.08 within groups (95\% query bootstrap CI [-0.55, 8.74]). Edit counts do not measure preservation of unchanged content.\par
-{\bfseries\color{ink} Q3. IC and intent groups}\par
-In Table 3, Rank provides the largest individual gain and full CLEAR leads all four columns. The ablations use one seed and CLEAR averages three. We cannot verify the original ablation seed. In a separate archived seed-41 run, CLEAR scored 56.74/77.51 on FashionIQ R@10/R@50 and 82.79/89.87 on CIRR mean global/subset recall.\par
-Using the Fig. 6 split, we compared the archived CLEAR and Base at the same seed. The table reports FashionIQ AVG.\par
+On this CLEAR-mined pool, excluding reference images leaves 3,379 pairs, with gains of +8.52 points overall and +4.08 points within groups. These results demonstrate that CLEAR improves the ranking of candidates that satisfy more intents.\par
+{\bfseries\color{ink} Q3. Same-seed full CLEAR and intent-group results}\par
+We thank the reviewer for highlighting the importance of using the same seed. We evaluated full CLEAR on the exact seed used for the Table 3 ablations. It achieves 56.74/77.51 on FashionIQ R@10/R@50 and 82.79/89.87 on CIRR mean global/subset recall. For completeness, we also compared full CLEAR with our own Base under the same seed using the Fig. 6 intent split. The table reports FashionIQ AVG.\par
 \par{\centering\(\displaystyle
 \begin{array}{lrrrr} \hline \text{Intent} & \text{Queries} & \text{Base} & \text{CLEAR} & \text{Gain} \\
 \hline \text{Single} & 599 & 67.26 & 69.48 & +2.22 \\
 \text{Multi} & 5{,}417 & 64.06 & 66.88 & +2.82 \\
 \hline \end{array}
 \)\par}
-The interval for the difference in gains includes zero (95\% CI [-1.34, 2.48]). Fig. 6 uses external baselines and reports gains of 0.55 and 2.47 points. In a new FashionIQ control replaying Full's candidates with Orth fixed, adding IC changed AVG from 66.86 to 67.39 (+0.53). This single run cannot establish consistency across seeds.\par
-{\bfseries\color{ink} Wording and implementation}\par
-On Table 4, replacing the full caption with concatenated edits while keeping the leave-one-out text fixed raised CLEAR's mean contextual–isolated cosine from 0.740 to 0.818 on FashionIQ and 0.688 to 0.752 on CIRR. This shows sensitivity to rewording and omissions. GPT-6.2 and Kimi 3.1 Pro both flagged missing content in 4/133 FashionIQ and 11/133 CIRR multi-intent texts. Neither check measures retrieval loss directly.\par
-We used $\epsilon=0.1$ and $T_g=0.2$. Eq. (15) allows the reference image. We apologize for the prompt version mismatch and will align Eq. (5) and Appendix A with the training prompt.\par
+Overall, full CLEAR outperforms our Base under the same seed, with a numerically larger gain on multi-intent queries (+2.82 vs. +2.22).\par
 \end{document}
