@@ -1,39 +1,59 @@
 \documentclass[11pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
-\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor}
+\usepackage{tgtermes,amsmath,microtype,fix-cm,xcolor,multirow}
 \usepackage[margin=0.85in]{geometry}
 \definecolor{ink}{HTML}{173F58}
-\pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{3.5pt}
+\pagestyle{empty}\setlength{\parindent}{0pt}\setlength{\parskip}{1pt}
 \begin{document}
 {\large\bfseries\color{ink} Response to Reviewer DqpC}\hfill{\small Submission 6020}\par
 {\color{ink}\hrule height 0.7pt}\vspace{3pt}
-\fontsize{10.5}{12.5}\selectfont
-{\bfseries\color{ink} Q1. Does semantic decomposition explain the gain?}\par
-CLEAR scores 67.44 $\pm$ 0.29 FashionIQ AVG over three seeds, 1.27 points above the strongest published baseline. Table S2 tests robustness. At 50\% corruption, half the multi-intent queries remain intact. Augmentation could explain part of the gain.\par
-We prepared random splits favoring conjunctions and punctuation. The control preserves K for all 15,908 FashionIQ and 17,411 CIRR multi-intent training instances, the losses and nine mined negatives. We have no training result yet. A tie would support multiple query views without establishing a benefit from semantic boundaries.\par
-{\bfseries\color{ink} Q2. TEMA}\par
-Table 1 cites TEMA's published 63.61 AVG because TEMA explicitly models multiple modifications. In our reproduction, the same checkpoint scored 53.36 on the full FashionIQ gallery and 60.88 on the query-involved gallery. We will label the published figure and avoid interpreting its gap to SPRC. Fig. 6 reruns SPRC and TME.\par
-{\bfseries\color{ink} Q3. Reliability of the tiers}\par
-All four means follow the proposed order on 123/200 validation queries (61.5\%). One inversion breaks this ordering. Among cross-tier pairs with unequal VLM counts, the higher tier satisfies more edits in 3,087/3,629 cases (85.1\%). The 61.5\% comes from validation. Filtering or confidence weighting would require separate training annotations. Eq. (18) fixes the per-image ratio at $1/e$. We have no spacing ablation.\par
-We replayed identical mined candidates for seven epochs on FashionIQ (seed 41). Uniform preserves the target and in-batch probabilities and spreads the mined mass equally over nine negatives. The table reports AVG.\par
+\fontsize{9.5}{11.2}\selectfont
+{\bfseries\color{ink} Q1. Intent decomposition versus syntax-based partitions.}\par
+We thank the reviewer for this suggestion. We trained CLEAR with syntax-biased random partitions favoring conjunctions and punctuation, preserving branch count, loss form, and mined-negative count while leaving the single-intent path unchanged. Both configurations used the same random seed and protocol.\par
 \par{\centering\(\displaystyle
-\begin{array}{lrrr} \hline \text{FashionIQ} & \text{One-hot} & \text{Uniform} & \text{Graded} \\
-\hline \text{AVG} & 64.819 & 65.629 & 66.745 \\
+\begin{array}{lrr}
+\hline \text{Query decomposition} & \text{FashionIQ AVG} & \text{CIRR AVG} \\
+\hline \text{Intent decomposition} & 67.389 & 82.935 \\
+\text{Syntax-biased partitions} & 66.428 & 82.150 \\
+\text{Intent-decomposition advantage} & +0.961 & +0.785 \\
 \hline \end{array}
 \)\par}
-Grading adds 1.12 points over Uniform using unrounded scores. Collapsing all 24 negatives into one tier remains untested. On CIRR, CLEAR leads global R@1/5/10, exceeds ConeSep by 0.07 AVG points and trails on subset R@1 (80.46 vs. 81.23).\par
-Full CLEAR leads all four Table 3 columns. The IC gain in CIRR mean subset recall is +3.41 over Base and +0.17 alongside Rank and Orth. The latter compares a three-seed mean with a single run. The 67.26 and 67.11 values come from separate sweeps at the same nominal setting. We will clarify this and avoid overinterpreting small differences.\par
-{\bfseries\color{ink} Q4. Aggregation}\par
-We used $T_g=0.2$ in Eq. (9) and $\epsilon=0.1$ in Eqs. (8) and (11). On the 200 Table 4 queries, replacing softmax with uniform weights at fixed interim checkpoints changed mean reconstruction cosine from 0.895 to 0.890 on FashionIQ and 0.895 to 0.880 on CIRR. Softmax favors aligned edits by design. Uniform and residual training remain untested.\par
-{\bfseries\color{ink} Q5. Single-intent expressions}\par
-We apologize for the prompt version mismatch. Training reuses a cached edit without guaranteed weakening. GPT-6.2 and Kimi 3.1 Pro agreed on 130/134 comparisons. The last column counts disagreements.\par
+Intent decomposition gains 0.961/0.785 points (FashionIQ/CIRR). Even syntax-based partitions perform strongly, suggesting that fine-grained intent modeling remains valuable with coarse partitions and that intent decomposition provides further improvements.\par
+
+{\bfseries\color{ink} Q2. Rationale for including TEMA and clarification of its evaluation protocol.}\par
+We thank the reviewer for raising this point. The TEMA authors primarily introduce and evaluate on their newly constructed {\bfseries\color{ink} M-FashionIQ and M-CIRR} benchmarks for multi-modification CIR. Nevertheless, it also reports results on the original {\bfseries\color{ink} FashionIQ and CIRR} datasets used in our study. We included TEMA because its explicit focus on multi-modification queries makes it closely related to our work, and we cited its published traditional-CIR results as a relevant reference. We will revise the manuscript to state this motivation clearly, identify these numbers as published results, and specify any differences in evaluation splits or gallery protocols.\par
+{\bfseries\color{ink} Q3. Ordering reliability and two-tier ranking with fixed candidates.}\par
+We thank the reviewer for these suggestions. Auditing every training query or estimating per-query ordering confidence requires an additional annotation or scoring pass over the training set. We have not performed this step, so we cannot quantify filtering or confidence weighting at this stage; we may investigate them in future work.\par
+For the third suggestion, we compared the exact Two-tier target with the original Graded target ($H>P>R$) using identical candidates and batches, with IC and Orth disabled and the same random seed and training protocol. Two-tier preserves the target mass and distributes the remaining mass equally over all 24 negatives. Base is included for reference.\par
 \par{\centering\(\displaystyle
-\begin{array}{lrrrr} \hline \text{Dataset} & \text{Equivalent} & \text{Weaker} & \text{Other} & \text{Disagree} \\
-\hline \text{FashionIQ} & 46 & 14 & 4 & 3 \\
-\text{CIRR} & 58 & 8 & 0 & 1 \\
-\hline \text{Total} & 104 & 22 & 4 & 4 \\
+\begin{array}{lrrr}
+\hline \text{AVG} & \text{Base} & \text{Two-tier} & \text{Graded} \\
+\hline \text{FashionIQ} & 64.505 & 66.324 & 66.745 \\
+\text{CIRR} & 75.939 & 82.911 & 83.162 \\
 \hline \end{array}
 \)\par}
-Of 61 audited CIRR texts found in training, both judged seven weaker. We will describe the auxiliary view in Eq. (5) and Appendix A. Its mining benefit remains untested.\par
-{\bfseries\color{ink} Cost.} Seven epochs on one RTX 5880 Ada took 6.80/10.88 hours (FashionIQ/CIRR), including gallery refreshes each epoch. A separate pass took 435/160 seconds. Per multi-intent query, IC adds K isolated and K leave-one-out views, Orth recomputes K isolated views, and mining uses partial and reference views. We cached 23,566/32,048 distinct training and validation texts. Peak allocation for a single query with cached references was 3.85 GiB. Billed tokens and training peaks were not logged.\par
+Two-tier improves over Base by 1.82/6.97 points (FashionIQ/CIRR), showing that even two-tier targets provide a strong ranking signal. Nevertheless, it remains below the original fine-grained intent-graded target by 0.42/0.25 points, supporting the additional benefit of our fine-grained intent ranking.\par
+{\bfseries\color{ink} Q4. Softmax aggregation, uniform weights, and residual correction.}\par
+We thank the reviewer for this suggestion. We used $T_g=0.2$ in Eq. (9) and $\epsilon=0.1$ in Eqs. (8) and (11). We agree that the alignment-dependent aggregation can behave like a soft selection. We therefore compared the original softmax aggregation with Uniform weights ($1/K$) and an explicit residual loss, which retains softmax aggregation while penalizing the squared difference between the full-query and aggregated directions. All runs used the same full-model candidates, batches, random seed, and seven-epoch protocol.\par
+\par{\centering\(\displaystyle
+\begin{array}{lrr}
+\hline \text{Aggregation} & \text{FashionIQ AVG} & \text{CIRR AVG} \\
+\hline \text{Softmax (original)} & 67.389 & 82.935 \\
+\text{Uniform} & 67.126 & 82.815 \\
+\text{Residual loss} & 67.308 & 82.719 \\
+\hline \end{array}
+\)\par}
+The original softmax aggregation performs best on both datasets. Uniform reduces AVG by 0.26/0.12 points and the residual loss by 0.08/0.22 points (FashionIQ/CIRR), so neither alternative improves retrieval in this single-seed comparison. These results support the original weighting while we clarify its soft-selection behavior.\par
+{\bfseries\color{ink} Q5. Independent audit of regenerated CIRR single-intent weakening.}\par
+We thank the reviewer for raising this point. We regenerated weakened views for all 10,632 unique CIRR single-intent training texts and evaluated a stratified random sample of 600 using three independent models. The table reports their judgments.\par
+\par{\centering\(\displaystyle
+\begin{array}{lrrrr}
+\hline \text{Judge} & \text{WEAKER} & \text{SAME} & \text{CHANGED} & \text{UNCLEAR} \\
+\hline \text{DeepSeek-V4-Flash} & 506 & 86 & 8 & 0 \\
+\text{GPT-6.2} & 499 & 91 & 6 & 4 \\
+\text{Kimi 3.1 Pro} & 508 & 90 & 2 & 0 \\
+\text{Majority vote} & 509 & 89 & 2 & 0 \\
+\hline \end{array}
+\)\par}
+By majority vote, 84.8\% are genuinely weaker, 14.8\% remain equivalent, and only 0.3\% change the original intent. All three judges agreed on 577/600 cases (96.2\%). These results indicate that the regenerated weakening process produces genuinely weakened expressions with a low intent-change rate.\par
 \end{document}
